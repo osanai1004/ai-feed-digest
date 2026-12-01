@@ -8,7 +8,7 @@
 |---|---|---|
 | `GOOGLE_API_KEY` | Yes | Gemini API キー |
 | `INGEST_URL` | Yes | `https://あなたのアプリ.vercel.app/api/ingest` |
-| `INGEST_SECRET` | Yes | Vercel の `INGEST_SECRET` と同じ |
+| `INGEST_SECRET` | Yes | Vercel の `INGEST_SECRET` と同じ。取り込みと、既存記事一覧の読み出しに使う |
 | `SLACK_WEBHOOK_URL` | No | Slack Incoming Webhook。未設定なら通知しない |
 | `APP_BASE_URL` | No | `https://あなたのアプリ.vercel.app`（Slack文言用） |
 | `GEMINI_MODEL` | No | 既定 `gemini-3.5-flash-lite`（無料枠向き）。だめなら `gemini-3.1-flash-lite` / `gemini-3.5-flash` |
@@ -18,8 +18,9 @@
 6. プロジェクトの設定でタイムゾーンを **Asia/Tokyo** にする。`atHour` はこのタイムゾーンで動く
 7. X の ready を取り込むなら `createXSignalTrigger` を一度実行（毎日 **9 時台と 22 時台**）。既存の `ingestReadyXSignals` トリガーは消してから作り直す。平日 JST 8:45 / 21:45 の投入の直後に合わせた時刻です。土日は投入が無く、`ready` が0件なら一覧を見て終わるだけなので、毎日のままです
 8. **既存記事を2ボイス化／詳細内容を埋め直す**ときは `backfillDualVoiceArticles` を実行  
-   （`APP_BASE_URL` 必須。1回あたり既定12件。足りなければ再度実行で続きから進む）
-9. 英語タイトル / 結論の `\n` 文字化け直しだけなら `repairExistingArticles`
+   （`APP_BASE_URL` と `INGEST_SECRET` 必須。一覧はページごとに読む。1回あたり既定12件。足りなければ再度実行で続きから進む）
+9. 英語タイトル / 結論の `\n` 文字化け直しだけなら `repairExistingArticles`  
+   （同じく `INGEST_SECRET` を付けて一覧をページごとに読む）
 
 ### 要約フィールド
 

@@ -11,8 +11,20 @@ export const APP_DESCRIPTION_LINES = [
 /** ブランド説明（OGP / meta 用の1行テキスト） */
 export const APP_DESCRIPTION = `${APP_DESCRIPTION_LINES[0]}${APP_DESCRIPTION_LINES[1]}${APP_DESCRIPTION_LINES[2]}『${APP_NAME}』。`;
 
-/** 一覧1ページあたりの記事数 */
+/** 一覧1ページあたりの記事数（画面） */
 export const ARTICLES_PER_PAGE = 20;
+
+/**
+ * GET /api/articles の一覧（id なし）で、limit を省略したときの件数。
+ * 画面の1ページと同じ。
+ */
+export const ARTICLES_API_PAGE_DEFAULT = ARTICLES_PER_PAGE;
+
+/**
+ * GET /api/articles の一覧で、1回に返す件数の上限。
+ * limit がこれより大きくても、この件数で切る。
+ */
+export const ARTICLES_API_PAGE_MAX = 50;
 
 /** ingest で受け付ける各フィールドの最大文字数（肥大化データの保存を防ぐ） */
 export const INGEST_MAX_LENGTHS = {

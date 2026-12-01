@@ -15,7 +15,6 @@ import { LocalSaveNotice } from "@/components/local-save-notice";
 import { WatchKeywordEditor } from "@/components/watch-keyword-editor";
 import {
   articleSearchText,
-  paginateArticles,
   showXChannelSort,
   type ArticleListQuery,
 } from "@/lib/articleFilters";
@@ -52,13 +51,17 @@ type GenreOption = {
 type Props = {
   /** ヒーローなど、絞り込みカードの前に置くもの */
   mast: ReactNode;
-  /** URLの検索・種別・ソース条件で絞り込み済みの記事（全ページ分） */
+  /** 今のページの記事だけ */
   articles: Article[];
   query: ArticleListQuery;
   categories: CategoryOption[];
   genres: GenreOption[];
+  /** 種別まで含めた全件数 */
   resultCount: number;
+  /** 種別で絞る前の件数 */
   totalCount: number;
+  page: number;
+  totalPages: number;
 };
 
 function toRef(article: Article): LibraryArticleRef {
@@ -97,6 +100,8 @@ export function ArticleListView({
   genres,
   resultCount,
   totalCount,
+  page,
+  totalPages,
 }: Props) {
   const { ready, data } = useLibrary();
   const [status, setStatus] = useState<LibraryStatusFilterSlug>("all");
@@ -143,8 +148,8 @@ export function ArticleListView({
     }
   }, [articles, data, status, watchedKeywordByArticle]);
 
-  // 「すべて」はURLのページ番号どおり（共有可能なリンクを維持）、
-  // 端末内状態での絞り込み中は「もっと見る」方式で表示する
+  // 記事はサーバーが1ページ分だけ渡す。ページ番号は URL のまま。
+  // 端末内の未読・保存・ウォッチは、このページの記事だけを対象にする。
   const bundled = useMemo(() => {
     const source = status === "all" ? articles : statusFiltered;
     // 数値の並び替えと古い順は、新しい順を前提にした公開時刻の束ねを外し、並びを崩さない。
@@ -156,11 +161,8 @@ export function ArticleListView({
     }
     return bundleSourceBursts(source);
   }, [articles, query, status, statusFiltered]);
-  const pageResult =
-    status === "all" ? paginateArticles(bundled, query.page) : null;
-  const visibleItems: ArticleListEntry[] = pageResult
-    ? pageResult.items
-    : bundled.slice(0, visibleCount);
+  const visibleItems: ArticleListEntry[] =
+    status === "all" ? bundled : bundled.slice(0, visibleCount);
 
   function changeStatus(next: LibraryStatusFilterSlug) {
     setStatus(next);
@@ -209,7 +211,7 @@ export function ArticleListView({
               </p>
               {ready ? (
                 <p className="filter-panel-meta is-accent">
-                  未読 {statusCounts.unread}件
+                  このページの未読 {statusCounts.unread}件
                 </p>
               ) : null}
             </div>
@@ -252,6 +254,7 @@ export function ArticleListView({
 
             <p className="filter-panel-note">
               保存・既読・ウォッチはこの端末のブラウザにのみ記録されます（ログイン同期なし）。
+              件数は、いま開いているページの記事だけを数えています。
               <Link
                 href="/library"
                 className="ml-1 font-bold text-[var(--accent)] underline-offset-4 hover:underline"
@@ -356,7 +359,7 @@ export function ArticleListView({
         )}
       </section>
 
-      {pageResult ? (
+      {status === "all" && totalPages > 1 ? (
         <ArticlePagination
           q={query.q}
           channel={query.channel}
@@ -365,11 +368,11 @@ export function ArticleListView({
           window={query.window}
           order={query.order}
           sort={query.sort}
-          page={pageResult.page}
-          totalPages={pageResult.totalPages}
-          total={pageResult.total}
+          page={page}
+          totalPages={totalPages}
+          total={resultCount}
         />
-      ) : bundled.length > visibleCount ? (
+      ) : status !== "all" && bundled.length > visibleCount ? (
         <div className="mt-6 text-center">
           <button
             type="button"
