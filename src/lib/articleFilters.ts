@@ -251,6 +251,30 @@ export function filterArticles(
   });
 }
 
+/** 件数と要求ページから、はみ出したページ番号を端に寄せた位置を返す */
+export function articlePageMeta(
+  total: number,
+  page: number,
+  pageSize: number = ARTICLES_PER_PAGE,
+): {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  offset: number;
+} {
+  const safeTotal = Math.max(0, total);
+  const totalPages = Math.max(1, Math.ceil(safeTotal / pageSize));
+  const safePage = Math.min(Math.max(page, 1), totalPages);
+  return {
+    page: safePage,
+    pageSize,
+    total: safeTotal,
+    totalPages,
+    offset: (safePage - 1) * pageSize,
+  };
+}
+
 export function paginateArticles<T>(
   items: T[],
   page: number,
@@ -262,18 +286,45 @@ export function paginateArticles<T>(
   totalPages: number;
   items: T[];
 } {
-  const total = items.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.min(Math.max(page, 1), totalPages);
-  const start = (safePage - 1) * pageSize;
-
+  const meta = articlePageMeta(items.length, page, pageSize);
   return {
-    page: safePage,
-    pageSize,
-    total,
-    totalPages,
-    items: items.slice(start, start + pageSize),
+    page: meta.page,
+    pageSize: meta.pageSize,
+    total: meta.total,
+    totalPages: meta.totalPages,
+    items: items.slice(meta.offset, meta.offset + meta.pageSize),
   };
+}
+
+/** 記事本文を持たず、当たっているジャンルのスラッグだけから種別チップを作る */
+export function categoriesFromPresence(present: ReadonlySet<string>) {
+  return ARTICLE_CATEGORIES.filter((category) =>
+    ARTICLE_GENRES.some(
+      (genre) => genre.category === category.slug && present.has(genre.slug),
+    ),
+  );
+}
+
+/** 記事本文を持たず、当たっているジャンルのスラッグだけからソースチップを作る */
+export function genresFromPresence(
+  present: ReadonlySet<string>,
+  category: CategorySlug | "" = "",
+) {
+  return ARTICLE_GENRES.filter((genre) => {
+    if (category && genre.category !== category) return false;
+    return present.has(genre.slug);
+  });
+}
+
+/** 母集団に1件以上あるジャンル */
+export function presentGenreSlugs(articles: Article[]): Set<GenreSlug> {
+  const present = new Set<GenreSlug>();
+  for (const genre of ARTICLE_GENRES) {
+    if (articles.some((article) => articleMatchesGenre(article, genre.slug))) {
+      present.add(genre.slug);
+    }
+  }
+  return present;
 }
 
 /** 記事が1件以上あるジャンルだけ返す（大分類指定時はその系統のみ） */

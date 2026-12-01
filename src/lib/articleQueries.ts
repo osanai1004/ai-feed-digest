@@ -4,7 +4,16 @@
  * 検証はローカルの Postgres で同じ文を流す。
  */
 import { isMetricSort } from "./xMetrics";
-import type { ArticleChannel, ListOrder, ListWindow, XListSort } from "./constants";
+import { ARTICLES_API_PAGE_MAX } from "./constants";
+import type {
+  ArticleChannel,
+  CategorySlug,
+  GenreSlug,
+  ListOrder,
+  ListWindow,
+  XListSort,
+} from "./constants";
+import { categoryMatchSql, genreFlagSelect, genreMatchSql } from "./genreMatch";
 
 export type BuiltQuery = { text: string; params: unknown[] };
 
@@ -83,23 +92,32 @@ function orderBy(sort: XListSort, order: ListOrder): string {
   return tail;
 }
 
-export type ListQueryInput = {
+/** チャネル・期間・検索・種別。並びとページは含まない */
+export type ArticleWhereInput = {
   q: string;
   channel: ArticleChannel;
   window: ListWindow;
+  now: Date;
+  category?: CategorySlug | "";
+  genre?: GenreSlug | "";
+};
+
+export type ListQueryInput = ArticleWhereInput & {
   order: ListOrder;
   /** showXChannelSort が false のときは latest を渡す */
   sort: XListSort;
-  now: Date;
+  /** 1以上、ARTICLES_API_PAGE_MAX 以下。超える値はクエリを作らず失敗する */
+  limit: number;
+  offset?: number;
 };
 
 /**
- * ホーム一覧の母集団（articlesInBrowseScope と同じ範囲）を、並びまで含めて SQL で取る。
- * 検索語があるときはチャネルと期間を外し、検索の粗い条件で絞る（最終判定は JS）。
+ * ホーム一覧の母集団（articlesInBrowseScope と同じ範囲）。
+ * 検索語があるときはチャネルと期間を外し、検索の粗い条件で絞る。
+ * 種別・ソースは画面と同じ語の一致を SQL に書く（ページを切ったあとで取りこぼさないため）。
  */
-export function buildListQuery(input: ListQueryInput): BuiltQuery {
+function articleWhere(input: ArticleWhereInput, params: unknown[]): string[] {
   const where: string[] = [];
-  const params: unknown[] = [];
   const searching = input.q.trim().length > 0;
 
   if (searching) {
@@ -122,10 +140,73 @@ export function buildListQuery(input: ListQueryInput): BuiltQuery {
     }
   }
 
+  if (input.category) where.push(categoryMatchSql(input.category, params));
+  if (input.genre) where.push(genreMatchSql(input.genre, params));
+  return where;
+}
+
+function limitClause(
+  input: Pick<ListQueryInput, "limit" | "offset">,
+  params: unknown[],
+): string {
+  if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > ARTICLES_API_PAGE_MAX) {
+    throw new Error(`limit must be an integer from 1 to ${ARTICLES_API_PAGE_MAX}`);
+  }
+  const offset = input.offset ?? 0;
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new Error("offset must be a non-negative integer");
+  }
+  params.push(input.limit);
+  const limit = `$${params.length}`;
+  params.push(offset);
+  const offsetParam = `$${params.length}`;
+  return `\nLIMIT ${limit} OFFSET ${offsetParam}`;
+}
+
+/** ホーム一覧・一覧 API の1ページ。必ず LIMIT が付く */
+export function buildListQuery(input: ListQueryInput): BuiltQuery {
+  const params: unknown[] = [];
+  const where = articleWhere(input, params);
   const text = `SELECT ${ARTICLE_COLUMNS}
 FROM articles
 ${where.length ? `WHERE ${where.join("\n  AND ")}` : ""}
-ORDER BY ${orderBy(input.sort, input.order)}`;
+ORDER BY ${orderBy(input.sort, input.order)}${limitClause(input, params)}`;
+  return { text, params };
+}
+
+/** 同じ条件の件数だけ。本文は返さない */
+export function buildListCountQuery(input: ArticleWhereInput): BuiltQuery {
+  const params: unknown[] = [];
+  const where = articleWhere(input, params);
+  return {
+    text: `SELECT COUNT(*)::int AS count FROM articles${
+      where.length ? `\nWHERE ${where.join("\n  AND ")}` : ""
+    }`,
+    params,
+  };
+}
+
+/**
+ * ホームの件数と、種別チップ用のジャンル有無を1行で返す。
+ * category / genre は filtered_count だけに使い、scope_count とジャンル旗は
+ * 期間・チャネル・検索の母集団（種別で絞る前）にする。
+ */
+export function buildHomeSummaryQuery(input: ArticleWhereInput): BuiltQuery {
+  const params: unknown[] = [];
+  const scopeWhere = articleWhere(
+    { ...input, category: "", genre: "" },
+    params,
+  );
+  const filterParts: string[] = [];
+  if (input.category) filterParts.push(categoryMatchSql(input.category, params));
+  if (input.genre) filterParts.push(genreMatchSql(input.genre, params));
+  const filtered = filterParts.length
+    ? `COUNT(*) FILTER (WHERE ${filterParts.join(" AND ")})::int AS filtered_count`
+    : `COUNT(*)::int AS filtered_count`;
+  const text = `SELECT COUNT(*)::int AS scope_count,
+  ${filtered},
+  ${genreFlagSelect(params)}
+FROM articles${scopeWhere.length ? `\nWHERE ${scopeWhere.join("\n  AND ")}` : ""}`;
   return { text, params };
 }
 

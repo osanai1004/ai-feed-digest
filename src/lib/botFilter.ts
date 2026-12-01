@@ -7,7 +7,7 @@
  *
  * 方針:
  * - URL プレビュー（X・Slack・Facebook・Discord・LinkedIn など）は通す。
- * - GAS（Google-Apps-Script）は通す。/api/articles を読むため。
+ * - GAS（Google-Apps-Script）は通す。合言葉付きで /api/articles の一覧を読むため。
  * - Vercel 自身の確認用アクセスは通す。
  * - AI 収集・検索エンジン・SEO ツール・汎用の bot/crawler/spider は断る。
  *   Google 検索に出にくくなることは承知の上。

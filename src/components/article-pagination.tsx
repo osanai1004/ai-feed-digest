@@ -91,12 +91,12 @@ export function ArticlePagination({
         {prevHref ? (
           <Link
             href={prevHref}
-            className="rounded-full border border-[var(--hairline)] bg-[var(--card)] px-4 py-2 text-[12px] font-bold text-[var(--ink-soft)] shadow-sm transition hover:-translate-y-0.5"
+            className="inline-flex h-11 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--card)] px-4 text-[12px] font-bold text-[var(--ink-soft)] shadow-sm transition hover:-translate-y-0.5"
           >
             ← 前へ
           </Link>
         ) : (
-          <span className="rounded-full border border-transparent px-4 py-2 text-[12px] font-bold text-[var(--mute)]">
+          <span className="inline-flex h-11 items-center justify-center rounded-full border border-transparent px-4 text-[12px] font-bold text-[var(--mute)]">
             ← 前へ
           </span>
         )}
@@ -107,7 +107,7 @@ export function ArticlePagination({
               return (
                 <li
                   key={`ellipsis-${index}`}
-                  className="inline-flex h-9 min-w-6 items-center justify-center px-1 text-[12px] font-bold text-[var(--mute)]"
+                  className="inline-flex h-11 min-w-6 items-center justify-center px-1 text-[12px] font-bold text-[var(--mute)]"
                   aria-hidden="true"
                 >
                   …
@@ -121,7 +121,7 @@ export function ArticlePagination({
                 {active ? (
                   <span
                     aria-current="page"
-                    className="inline-flex h-9 min-w-9 items-center justify-center rounded-full bg-[var(--accent)] px-2 text-[12px] font-extrabold text-white"
+                    className="inline-flex h-11 min-w-11 items-center justify-center rounded-full bg-[var(--accent)] px-2 text-[12px] font-extrabold text-white"
                   >
                     {item}
                   </span>
@@ -137,7 +137,8 @@ export function ArticlePagination({
                       sort,
                       page: item,
                     })}
-                    className="inline-flex h-9 min-w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--card)] px-2 text-[12px] font-bold text-[var(--ink-soft)] transition hover:-translate-y-0.5"
+                    aria-label={`${item}ページ`}
+                    className="inline-flex h-11 min-w-11 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--card)] px-2 text-[12px] font-bold text-[var(--ink-soft)] transition hover:-translate-y-0.5"
                   >
                     {item}
                   </Link>
@@ -150,12 +151,12 @@ export function ArticlePagination({
         {nextHref ? (
           <Link
             href={nextHref}
-            className="rounded-full border border-[var(--hairline)] bg-[var(--card)] px-4 py-2 text-[12px] font-bold text-[var(--ink-soft)] shadow-sm transition hover:-translate-y-0.5"
+            className="inline-flex h-11 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--card)] px-4 text-[12px] font-bold text-[var(--ink-soft)] shadow-sm transition hover:-translate-y-0.5"
           >
             次へ →
           </Link>
         ) : (
-          <span className="rounded-full border border-transparent px-4 py-2 text-[12px] font-bold text-[var(--mute)]">
+          <span className="inline-flex h-11 items-center justify-center rounded-full border border-transparent px-4 text-[12px] font-bold text-[var(--mute)]">
             次へ →
           </span>
         )}

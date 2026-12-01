@@ -847,6 +847,7 @@ function sanitizeJsonControlChars_(text) {
 /**
  * 既存記事の英語タイトルと結論内の \\n を直し、再 ingest する。
  * APP_BASE_URL / INGEST_URL / INGEST_SECRET / GOOGLE_API_KEY が必要。
+ * 一覧は INGEST_SECRET を付けて、ページごとに読む。
  */
 function repairExistingArticles() {
   var props = PropertiesService.getScriptProperties();
@@ -862,20 +863,7 @@ function repairExistingArticles() {
     );
   }
 
-  var response = UrlFetchApp.fetch(appBaseUrl + "/api/articles", {
-    muteHttpExceptions: true,
-  });
-  if (response.getResponseCode() >= 300) {
-    throw new Error(
-      "articles fetch failed: " +
-        response.getResponseCode() +
-        " " +
-        response.getContentText(),
-    );
-  }
-
-  var data = JSON.parse(response.getContentText());
-  var articles = data.articles || [];
+  var articles = fetchAllArticles_(appBaseUrl, ingestSecret);
   var fixed = 0;
   var skipped = 0;
   var errors = [];
@@ -978,6 +966,8 @@ function repairExistingArticles() {
  * 2. エディタで backfillDualVoiceArticles を実行
  * 3. 件数が多い場合は何度か実行（続きから進む）
  *
+ * 一覧は INGEST_SECRET を付けてページごとに読む。新しいスクリプトプロパティは要らない。
+ *
  * 任意プロパティ:
  * - BACKFILL_LIMIT  : 1回あたり処理件数（既定 12）
  * - BACKFILL_CURSOR : 進捗（自動更新。最初からやり直すなら 0 をセット）
@@ -1000,20 +990,7 @@ function backfillDualVoiceArticles() {
   if (!isFinite(limit) || limit < 1) limit = 12;
   if (!isFinite(cursor) || cursor < 0) cursor = 0;
 
-  var response = UrlFetchApp.fetch(appBaseUrl + "/api/articles", {
-    muteHttpExceptions: true,
-  });
-  if (response.getResponseCode() >= 300) {
-    throw new Error(
-      "articles fetch failed: " +
-        response.getResponseCode() +
-        " " +
-        response.getContentText(),
-    );
-  }
-
-  var data = JSON.parse(response.getContentText());
-  var articles = data.articles || [];
+  var articles = fetchAllArticles_(appBaseUrl, ingestSecret);
   var slice = articles.slice(cursor, cursor + limit);
   var updated = 0;
   var errors = [];
@@ -1181,6 +1158,51 @@ function translateTitleWithGemini_(apiKey, model, source, title, conclusion) {
   var titleJa = normalizePlainText_(parsed.title);
   if (!titleJa) throw new Error("empty translated title");
   return titleJa;
+}
+
+/** 一覧APIの1ページ上限（サーバーの ARTICLES_API_PAGE_MAX と同じ） */
+var ARTICLES_PAGE_LIMIT = 50;
+
+/**
+ * GET /api/articles をページごとに読む。
+ * INGEST_SECRET を Bearer で付ける。1回の応答は最大 ARTICLES_PAGE_LIMIT 件。
+ */
+function fetchAllArticles_(appBaseUrl, ingestSecret) {
+  var articles = [];
+  var page = 1;
+  var totalPages = 1;
+  var guard = 0;
+  while (page <= totalPages) {
+    guard += 1;
+    if (guard > 400) {
+      throw new Error("articles paging stopped: too many pages");
+    }
+    var response = UrlFetchApp.fetch(
+      appBaseUrl +
+        "/api/articles?page=" +
+        page +
+        "&limit=" +
+        ARTICLES_PAGE_LIMIT,
+      {
+        muteHttpExceptions: true,
+        headers: { Authorization: "Bearer " + ingestSecret },
+      },
+    );
+    var status = response.getResponseCode();
+    if (status >= 300) {
+      throw new Error(
+        "articles fetch failed: " + status + " " + response.getContentText(),
+      );
+    }
+    var data = JSON.parse(response.getContentText());
+    var batch = data.articles || [];
+    articles = articles.concat(batch);
+    totalPages = Number(data.totalPages || 1);
+    if (!isFinite(totalPages) || totalPages < 1) totalPages = 1;
+    if (batch.length === 0) break;
+    page += 1;
+  }
+  return articles;
 }
 
 function postIngest_(ingestUrl, ingestSecret, payload) {

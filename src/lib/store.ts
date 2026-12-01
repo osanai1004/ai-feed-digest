@@ -22,9 +22,13 @@ import {
   type XMetricPatch,
 } from "./xMetrics";
 import {
+  articlePageMeta,
   articlesInBrowseScope,
+  categoriesFromPresence,
   filterArticles,
+  genresFromPresence,
   isSearchQuery,
+  presentGenreSlugs,
   showXChannelSort,
   type ArticleListQuery,
 } from "./articleFilters";
@@ -32,11 +36,14 @@ import {
   buildArticleByIdQuery,
   buildArticleStatsQuery,
   buildArticlesByIdsQuery,
+  buildHomeSummaryQuery,
+  buildListCountQuery,
   buildListQuery,
   buildMemoCountQuery,
   buildRelatedCandidatesQuery,
   type BuiltQuery,
 } from "./articleQueries";
+import { genreSlugsFromFlags } from "./genreMatch";
 import { DEFAULT_X_LIST_SORT } from "./constants";
 import { findRelatedArticles } from "./relatedArticles";
 import { SEED_ARTICLES } from "./seed";
@@ -337,15 +344,76 @@ function writeLocalSignals(signals: IntakeSignal[]) {
   writeFileSync(SIGNALS_FILE, JSON.stringify(signals, null, 2), "utf8");
 }
 
+function sortNewest(articles: Article[]): Article[] {
+  return [...articles].sort((a, b) => {
+    const byTime = +new Date(b.publishedAt) - +new Date(a.publishedAt);
+    if (byTime !== 0) return byTime;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+/** DB が無いときの全件。DB がある経路は queryHomeArticles / listArticlesPage を使う */
 export async function listArticles(): Promise<Article[]> {
-  if (!hasDatabaseUrl()) {
-    return readLocalArticles().sort(
-      (a, b) => +new Date(b.publishedAt) - +new Date(a.publishedAt),
+  if (hasDatabaseUrl()) {
+    throw new Error(
+      "listArticles() reads every article. Use queryHomeArticles() or listArticlesPage().",
     );
+  }
+  return sortNewest(readLocalArticles());
+}
+
+export type ArticlePage = {
+  articles: Article[];
+  /** 条件に合う全件数（このページの件数ではない） */
+  count: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+function sliceArticlePage(
+  articles: Article[],
+  page: number,
+  pageSize: number,
+): ArticlePage {
+  const sorted = sortNewest(articles);
+  const meta = articlePageMeta(sorted.length, page, pageSize);
+  return {
+    articles: sorted.slice(meta.offset, meta.offset + meta.pageSize),
+    count: meta.total,
+    page: meta.page,
+    pageSize: meta.pageSize,
+    totalPages: meta.totalPages,
+  };
+}
+
+/**
+ * 一覧 API の1ページ。新しい順。
+ * DB が空のときは、これまでどおりサンプルをページに切って返す。
+ */
+export async function listArticlesPage(
+  page: number,
+  pageSize: number,
+): Promise<ArticlePage> {
+  if (!hasDatabaseUrl()) {
+    return sliceArticlePage(readLocalArticles(), page, pageSize);
   }
 
   await ensureSchema();
-  // 全件が要るのは GET /api/articles（GAS の手動メンテ）だけ。画面は queryHomeArticles / getArticle を使う
+  const [countRow] = await runQuery(
+    buildListCountQuery({
+      q: "",
+      channel: "all",
+      window: "all",
+      now: new Date(),
+    }),
+  );
+  const count = Number(countRow?.count ?? 0);
+  if (count === 0) {
+    return sliceArticlePage(SEED_ARTICLES.map(presentArticle), page, pageSize);
+  }
+
+  const meta = articlePageMeta(count, page, pageSize);
   const rows = await runQuery(
     buildListQuery({
       q: "",
@@ -354,19 +422,30 @@ export async function listArticles(): Promise<Article[]> {
       order: "new",
       sort: DEFAULT_X_LIST_SORT,
       now: new Date(),
+      limit: meta.pageSize,
+      offset: meta.offset,
     }),
   );
-
-  if (rows.length === 0) return SEED_ARTICLES.map(presentArticle);
-
-  return rows.map((row) => mapArticleRow(row as Record<string, unknown>));
+  return {
+    articles: rows.map((row) => mapArticleRow(row)),
+    count,
+    page: meta.page,
+    pageSize: meta.pageSize,
+    totalPages: meta.totalPages,
+  };
 }
 
 export type HomeArticles = {
-  /** 画面に出す並び済みの記事（カテゴリ・ジャンル・検索の最終判定まで済み） */
+  /** 今のページの記事だけ */
   listed: Article[];
-  /** 種別・ソースの選択肢を作る母集団 */
-  facetBase: Article[];
+  page: number;
+  totalPages: number;
+  /** 種別・ソースまで含めた件数 */
+  total: number;
+  /** 種別・ソースで絞る前の件数 */
+  scopeTotal: number;
+  categories: ReturnType<typeof categoriesFromPresence>;
+  genres: ReturnType<typeof genresFromPresence>;
   /** ヒーローの最終更新（全記事の created_at の最大） */
   lastUpdatedAt: string | null;
 };
@@ -397,16 +476,33 @@ function homeArticlesInMemory(
     showXChannelSort(query) || query.order === "old"
       ? sortXChannelArticles(filtered, sort, query.order)
       : filtered;
+  return pageMemoryHome(listed, facetBase, query, latestCreatedAt(articles));
+}
+
+function pageMemoryHome(
+  listed: Article[],
+  facetBase: Article[],
+  query: ArticleListQuery,
+  lastUpdatedAt: string | null,
+): HomeArticles {
+  const meta = articlePageMeta(listed.length, query.page);
+  const present = presentGenreSlugs(facetBase);
   return {
-    listed,
-    facetBase,
-    lastUpdatedAt: latestCreatedAt(articles),
+    listed: listed.slice(meta.offset, meta.offset + meta.pageSize),
+    page: meta.page,
+    totalPages: meta.totalPages,
+    total: listed.length,
+    scopeTotal: facetBase.length,
+    categories: categoriesFromPresence(present),
+    genres: genresFromPresence(present, query.category),
+    lastUpdatedAt,
   };
 }
 
 /**
- * ホーム一覧。期間・チャネル・並びは SQL で絞り、検索は SQL で粗く絞ってから
- * これまでと同じ JS の判定で確定する（全記事を毎回読まない）。
+ * ホーム一覧。期間・チャネル・並び・種別は SQL で絞り、本文は今のページだけ読む。
+ * 検索は SQL の粗い条件でページを切り、そのページだけ JS で最終判定する
+ * （偽陽性を落とした分、そのページの件数が減ることがある。全件は読まない）。
  */
 export async function queryHomeArticles(
   query: ArticleListQuery,
@@ -422,23 +518,47 @@ export async function queryHomeArticles(
     return homeArticlesInMemory(SEED_ARTICLES.map(presentArticle), query, now);
   }
 
-  const rows = await runQuery(
-    buildListQuery({
-      q: query.q,
-      channel: query.channel,
-      window: query.window,
-      order: query.order,
-      sort: showXChannelSort(query) ? query.sort : DEFAULT_X_LIST_SORT,
-      now,
-    }),
-  );
-  const scoped = rows.map(mapArticleRow);
-  const facetBase = isSearchQuery(query)
-    ? filterArticles(scoped, { q: query.q, category: "", genre: "" })
-    : scoped;
+  const sort = showXChannelSort(query) ? query.sort : DEFAULT_X_LIST_SORT;
+  const where = {
+    q: query.q,
+    channel: query.channel,
+    window: query.window,
+    now,
+    category: query.category,
+    genre: query.genre,
+  };
+  const [summary] = await runQuery(buildHomeSummaryQuery(where));
+  const scopeTotal = Number(summary?.scope_count ?? 0);
+  const total = Number(summary?.filtered_count ?? 0);
+  const meta = articlePageMeta(total, query.page);
+  const present = genreSlugsFromFlags(summary);
+
+  const rows =
+    total === 0
+      ? []
+      : await runQuery(
+          buildListQuery({
+            ...where,
+            order: query.order,
+            sort,
+            limit: meta.pageSize,
+            offset: meta.offset,
+          }),
+        );
+  const mapped = rows.map(mapArticleRow);
+  const listed =
+    query.category || query.genre || isSearchQuery(query)
+      ? filterArticles(mapped, query)
+      : mapped;
+
   return {
-    listed: filterArticles(scoped, query),
-    facetBase,
+    listed,
+    page: meta.page,
+    totalPages: meta.totalPages,
+    total,
+    scopeTotal,
+    categories: categoriesFromPresence(present),
+    genres: genresFromPresence(present, query.category),
     lastUpdatedAt: stats.last_created_at
       ? isoFrom(stats.last_created_at, "") || null
       : null,
